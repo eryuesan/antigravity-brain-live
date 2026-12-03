@@ -194,6 +194,47 @@ test('detects live /compact activity and resets context meter on CHECKPOINT', ()
   assert.equal(confirmedCp.savedTokens, 176500);
 });
 
+test('keeps distinct step keys for repeated indices across transcript updates', () => {
+  const convId = '33333333-4444-5555-6666-777777777777';
+  const logDir = path.join(tmpRoot, 'brain', convId, '.system_generated', 'logs');
+  fs.mkdirSync(logDir, { recursive: true });
+  const file = path.join(logDir, 'transcript_full.jsonl');
+  const row = (step_index, content) => JSON.stringify({ step_index, type: 'GENERIC', content }) + '\n';
+  fs.writeFileSync(file, row(4, 'first') + row(4, 'second'));
+
+  const first = parseConversationTranscript(convId).turns[0].steps;
+  assert.deepEqual(first.map((step) => step.stepIndex), [4, 4]);
+  assert.equal(new Set(first.map((step) => step.stepKey)).size, 2);
+
+  fs.writeFileSync(file, row(4, 'first') + row(4, 'revised') + row(5, 'next'));
+  const updated = parseConversationTranscript(convId).turns[0].steps;
+  assert.deepEqual(updated.slice(0, 2).map((step) => step.stepKey), first.map((step) => step.stepKey));
+  assert.equal(new Set(updated.map((step) => step.stepKey)).size, 3);
+});
+
+test('ETag stays stable between reads and detects replacement with the same size and mtime', () => {
+  const convId = '44444444-5555-6666-7777-888888888888';
+  const logDir = path.join(tmpRoot, 'brain', convId, '.system_generated', 'logs');
+  fs.mkdirSync(logDir, { recursive: true });
+  const file = path.join(logDir, 'transcript_full.jsonl');
+  const fixedTime = new Date('2026-11-24T01:00:00Z');
+  fs.writeFileSync(file, '{"type":"GENERIC","content":"old"}\n');
+  fs.utimesSync(file, fixedTime, fixedTime);
+  const original = getTranscriptMeta(convId);
+  assert.equal(getTranscriptMeta(convId).etag, original.etag);
+
+  const replacement = path.join(logDir, 'replacement.jsonl');
+  fs.writeFileSync(replacement, '{"type":"GENERIC","content":"new"}\n');
+  fs.utimesSync(replacement, fixedTime, fixedTime);
+  fs.renameSync(replacement, file);
+
+  const updated = getTranscriptMeta(convId);
+  assert.equal(updated.mtime, original.mtime);
+  assert.equal(updated.size, original.size);
+  assert.notEqual(updated.etag, original.etag);
+  assert.equal(parseConversationTranscript(convId).etag, updated.etag);
+});
+
 test.after(() => {
   fs.rmSync(tmpRoot, { recursive: true, force: true });
 });
