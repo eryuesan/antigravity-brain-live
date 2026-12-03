@@ -46,8 +46,7 @@ function handleConversations(data) {
 
 function handleTranscript(data, defaultConvId = '') {
   const requested = typeof data?.conversationId === 'string' ? data.conversationId.trim() : '';
-  const recent = listRecentConversations(1)[0]?.id || '';
-  const convId = requested || defaultConvId || recent;
+  const convId = requested || defaultConvId || listRecentConversations(1)[0]?.id || '';
 
   if (!convId || !ID_RE.test(convId)) {
     return { found: false, conversationId: convId || null };

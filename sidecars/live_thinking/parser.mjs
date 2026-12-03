@@ -224,13 +224,13 @@ export function getTranscriptMeta(conversationId) {
   const resolved = resolveTranscriptFile(conversationId);
   if (!resolved) return null;
   try {
-    const st = fs.statSync(resolved.path);
+    const st = fs.statSync(resolved.path, { bigint: true });
     return {
       ...resolved,
-      mtimeMs: st.mtimeMs,
+      mtimeMs: Number(st.mtimeNs) / 1e6,
       mtime: st.mtime.toISOString(),
-      size: st.size,
-      etag: `${conversationId}|${resolved.isFull ? 'F' : 'C'}|${Math.floor(st.mtimeMs)}|${st.size}`,
+      size: Number(st.size),
+      etag: `${conversationId}|${resolved.isFull ? 'F' : 'C'}|${st.dev}|${st.ino}|${st.mtimeNs}|${st.ctimeNs}|${st.size}`,
     };
   } catch {
     return null;
@@ -247,6 +247,7 @@ export function parseConversationTranscript(conversationId) {
   const lines = raw.split(/\r?\n/);
 
   const turns = [];
+  const stepOccurrences = new Map();
   let currentTurn = null;
 
   let totalThinkingSteps = 0;
@@ -312,6 +313,12 @@ export function parseConversationTranscript(conversationId) {
     }
 
     const turn = ensureTurn(obj);
+    const stepIndex = obj.step_index ?? parsedSteps;
+    const rawKey = String(stepIndex);
+    const occurrence = (stepOccurrences.get(rawKey) || 0) + 1;
+    stepOccurrences.set(rawKey, occurrence);
+    // A transcript can contain multiple records with the same step_index.
+    const stepKey = occurrence === 1 ? rawKey : `${rawKey}:${occurrence}`;
     const isError = obj.status === 'ERROR' || Boolean(obj.error);
     if (isError) totalErrors += 1;
 
@@ -333,7 +340,8 @@ export function parseConversationTranscript(conversationId) {
 
       const cpStep = {
         kind: 'checkpoint',
-        stepIndex: obj.step_index ?? parsedSteps,
+        stepIndex,
+        stepKey,
         type: 'CHECKPOINT',
         createdAt: obj.created_at || null,
         deltaMs,
@@ -390,7 +398,8 @@ export function parseConversationTranscript(conversationId) {
       if (thinking || content || toolCalls.length > 0 || isError) {
         turn.steps.push({
           kind: 'planner',
-          stepIndex: obj.step_index ?? parsedSteps,
+          stepIndex,
+          stepKey,
           createdAt: obj.created_at || null,
           deltaMs,
           status: obj.status || 'DONE',
@@ -411,7 +420,8 @@ export function parseConversationTranscript(conversationId) {
       if (text) {
         turn.steps.push({
           kind: 'system',
-          stepIndex: obj.step_index ?? parsedSteps,
+          stepIndex,
+          stepKey,
           createdAt: obj.created_at || null,
           deltaMs,
           status: obj.status || 'DONE',
@@ -426,7 +436,8 @@ export function parseConversationTranscript(conversationId) {
       const preview = text.length > 1500 ? `${text.slice(0, 1500)}\n... [truncated ${text.length - 1500} chars]` : text;
       turn.steps.push({
         kind: 'tool_result',
-        stepIndex: obj.step_index ?? parsedSteps,
+        stepIndex,
+        stepKey,
         type: obj.type || 'GENERIC',
         createdAt: obj.created_at || null,
         deltaMs,
